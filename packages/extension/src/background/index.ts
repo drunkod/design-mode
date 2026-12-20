@@ -667,8 +667,14 @@ async function focusedHttpTab() {
 }
 
 let hoverFocusEpoch = 0;
-browser.tabs.onActivated?.addListener(() => { hoverFocusEpoch++; });
-browser.windows.onFocusChanged?.addListener(() => { hoverFocusEpoch++; });
+// A restarted service worker also invalidates older content-script samples.
+let hoverFocusChangedAt = Date.now();
+function invalidateHoverFocus() {
+  hoverFocusEpoch++;
+  hoverFocusChangedAt = Math.max(hoverFocusChangedAt, Date.now());
+}
+browser.tabs.onActivated?.addListener(invalidateHoverFocus);
+browser.windows.onFocusChanged?.addListener(invalidateHoverFocus);
 
 async function readFocusedHover(sender: chrome.runtime.MessageSender) {
   if (!sender.tab || sender.frameId !== 0) return { status: 'inactive' };
@@ -678,7 +684,9 @@ async function readFocusedHover(sender: chrome.runtime.MessageSender) {
     const epoch = hoverFocusEpoch;
     const target = await focusedHttpTab();
     if (!target) return { status: 'inactive' };
-    const response = await browser.tabs.sendMessage(target.tabId, { type: 'GET_HOVER_TARGET', url: target.url }, { frameId: 0 });
+    const response = await browser.tabs.sendMessage(target.tabId, {
+      type: 'GET_HOVER_TARGET', url: target.url, invalidatedAt: hoverFocusChangedAt,
+    }, { frameId: 0 });
     const still = await focusedHttpTab();
     const currentMode = await browser.storage.local.get('dm-mcp-mode');
     if (epoch !== hoverFocusEpoch || currentMode['dm-mcp-mode'] !== 'local' || !still || still.tabId !== target.tabId || still.windowId !== target.windowId || still.url !== target.url) {

@@ -19,7 +19,7 @@ function fixture() {
   Object.assign(window, { location, top: window, navigation: new EventTarget() });
   Object.assign(doc, { hasFocus: () => focused, elementFromPoint: (x: number) => hit ?? (x < 10 ? a : b), documentElement: root });
   Object.defineProperty(doc, 'visibilityState', { get: () => visible ? 'visible' : 'hidden' });
-  const state = createHoverTarget(window as unknown as Window, doc as unknown as Document, () => time);
+  const state = createHoverTarget(window as unknown as Window, doc as unknown as Document, () => time, () => 1_000 + time);
   function fire(target: EventTarget, name: string, props: Record<string, unknown> = {}) {
     const ev = new Event(name);
     Object.defineProperties(ev, Object.fromEntries(Object.entries(props).map(([k, v]) => [k, { value: v }])));
@@ -84,4 +84,18 @@ test('route change and revocation require a new explicit opt-in', () => {
   assert.deepEqual(x.read(), { status: 'not_enabled' });
   x.location.protocol = 'file:';
   assert.equal(x.setEnabled(true), false);
+});
+
+test('browser activation and worker restart invalidate old samples without revoking consent', () => {
+  const x = fixture();
+  x.setEnabled(true);
+  x.point(2);
+  assert.equal(x.read(999).status, 'hovered');
+  assert.equal(x.read(1000).status, 'no_hover', 'same-ms sample is not newer than browser focus event');
+  assert.equal(x.enabled(), true);
+  x.advance(1);
+  x.point(22);
+  assert.equal(x.read(1000).status, 'hovered');
+  assert.equal(x.read(1003).status, 'no_hover', 'a new worker must reject earlier samples');
+  assert.equal(x.enabled(), true);
 });

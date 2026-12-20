@@ -1407,7 +1407,7 @@ function handleContentMessage(msg: any, _: any, sendResponse: (payload: any) => 
     case 'PING': sendResponse({ ok: true }); break;
 
     case 'GET_HOVER_TARGET': {
-      sendResponse(on && msg.url === location.href ? hoverTarget.read() : { status: 'inactive' });
+      sendResponse(on && msg.url === location.href && Number.isFinite(msg.invalidatedAt) ? hoverTarget.read(msg.invalidatedAt) : { status: 'inactive' });
       break;
     }
     case 'SET_HOVER_SHARING': {

@@ -16,9 +16,9 @@ export function structuralSelector(el: Element, root: Element): string | null {
   return segments.length && selector.length <= 512 ? selector : null;
 }
 
-type Point = { x: number; y: number; at: number };
+type Point = { x: number; y: number; at: number; epochAt: number };
 
-export function createHoverTarget(w: Window, d: Document, now = () => w.performance.now()) {
+export function createHoverTarget(w: Window, d: Document, now = () => w.performance.now(), epochNow = Date.now) {
   let route: string | null = null;
   let point: Point | null = null;
   let listeners: AbortController | null = null;
@@ -38,7 +38,7 @@ export function createHoverTarget(w: Window, d: Document, now = () => w.performa
       if (!enabled()) { disable(); return; }
       if (!e.isTrusted || e.pointerType !== 'mouse') return;
       if (!active() || e.buttons) { clear(); return; }
-      point = { x: e.clientX, y: e.clientY, at: now() };
+      point = { x: e.clientX, y: e.clientY, at: now(), epochAt: epochNow() };
     };
     d.addEventListener('pointermove', record, options);
     d.addEventListener('pointerover', record, options);
@@ -56,9 +56,11 @@ export function createHoverTarget(w: Window, d: Document, now = () => w.performa
     return true;
   }
 
-  function read(): HoverTargetResult {
+  function read(invalidatedAt = 0): HoverTargetResult {
     if (!enabled()) { if (route !== null) disable(); return { status: 'not_enabled' }; }
     if (!active()) { clear(); return { status: 'inactive' }; }
+    // Browser-level focus events are authoritative when document.hasFocus() is ambiguous.
+    if (point && point.epochAt <= invalidatedAt) clear();
     if (!point) return { status: 'no_hover' };
     const ageMs = Math.floor(now() - point.at);
     if (ageMs > HOVER_FRESH_MS) { clear(); return { status: 'stale' }; }

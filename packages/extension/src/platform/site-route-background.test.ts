@@ -199,6 +199,11 @@ test('hover reads the active top-frame tab, not the socket-holder; discards a re
   assert.equal((await h.send(msg, sender)).status, 'hovered');
   assert.equal(h.forwards.at(-1)?.tabId, 7);
   assert.equal(h.forwards.at(-1)?.message.url, 'https://example.test/current');
+  const before = h.forwards.at(-1)?.message.invalidatedAt;
+  assert.ok(Number.isFinite(before));
+  h.browse({ activeTabId: 7 });
+  assert.equal((await h.send(msg, sender)).status, 'hovered');
+  assert.ok(h.forwards.at(-1)?.message.invalidatedAt >= before);
   h.browse({ focused: false });
   assert.equal((await h.send(msg, sender)).status, 'inactive');
   h.browse({ focused: true, status: 'loading' });

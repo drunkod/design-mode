@@ -78,7 +78,12 @@ module.exports = async ({ context, page, panelPage, panel, navigate, base, wait 
     await wait(15_100);
     assert.equal((await read()).status, 'stale');
     assert.equal((await read()).status, 'no_hover');
-    await hover('heading');
+    await consent.evaluate(button => button.click());
+    await panelPage.locator('[data-dm-action="toggle-hover-sharing"][aria-pressed="false"]').waitFor();
+    assert.equal((await hover('heading')).status, 'not_enabled');
+    await consent.evaluate(button => button.click());
+    await panelPage.locator('[data-dm-action="toggle-hover-sharing"][aria-pressed="true"]').waitFor();
+    assert.equal((await hover('copy')).status, 'hovered');
     await page.evaluate(() => history.pushState({}, '', '/other-route'));
     assert.ok(['not_enabled','unavailable','inactive'].includes((await read()).status));
     console.log('PASS no untrusted synthetic input, pointer exit, tab/origin isolation, focus, stale and route checks');
