@@ -258,18 +258,53 @@ hoverMql.addEventListener('change', () => {
 
 const hoverTarget = createHoverTarget(window, document);
 let hoverActivationUrl: string | null = null;
+let hoverScopeEpoch = 0;
+let lastHoverFocusProbe = 0;
+function probePendingHoverFocus(event: PointerEvent) {
+  // A native app/surface focus transition does not always dispatch a DOM
+  // focus event. Use real movement only as a trigger, never as a sample.
+  if (!event.isTrusted || event.pointerType !== 'mouse' || event.buttons) return;
+  const now = performance.now();
+  if (now - lastHoverFocusProbe < 200) return;
+  lastHoverFocusProbe = now;
+  syncLocalHover();
+}
+function stopHoverFocusProbe() {
+  document.removeEventListener('pointermove', probePendingHoverFocus, true);
+}
 function resetHoverActivation() {
   hoverActivationUrl = null;
+  hoverScopeEpoch++;
+  stopHoverFocusProbe();
   hoverTarget.disable();
 }
 
 function syncLocalHover() {
   if (hoverActivationUrl !== location.href) resetHoverActivation();
-  const arm = on && dmIsActiveInstance() && hoverActivationUrl !== null && isLocalTransportConnected();
-  if (arm !== hoverTarget.enabled()) hoverTarget.setEnabled(arm);
-  notifyPanel('STATE_UPDATE', getFullState());
+  const valid = () => on && dmIsActiveInstance() && hoverActivationUrl === location.href && isLocalTransportConnected();
+  const epoch = ++hoverScopeEpoch;
+  if (!valid()) {
+    stopHoverFocusProbe();
+    hoverTarget.disable();
+    notifyPanel('STATE_UPDATE', getFullState());
+    return;
+  }
+  if (hoverTarget.enabled()) return;
+  document.addEventListener('pointermove', probePendingHoverFocus, { capture: true, passive: true });
+  if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
+  // A normal panel may open while its window is momentarily behind another
+  // app. Ask the browser to validate focus before collecting the first sample.
+  void browser.runtime.sendMessage({ type: 'DM_CAN_ARM_LOCAL_HOVER' }).then(allowed => {
+    if (allowed !== true || epoch !== hoverScopeEpoch || !valid() ||
+        document.visibilityState !== 'visible' || !document.hasFocus()) return;
+    stopHoverFocusProbe();
+    if (!hoverTarget.enabled()) hoverTarget.setEnabled(true);
+    notifyPanel('STATE_UPDATE', getFullState());
+  }).catch(() => {});
 }
 setLocalConnectionObserver(syncLocalHover);
+window.addEventListener('focus', syncLocalHover);
+document.addEventListener('visibilitychange', syncLocalHover);
 // A same-document back/forward navigation must not resurrect activation.
 window.addEventListener('pagehide', resetHoverActivation);
 window.addEventListener('popstate', resetHoverActivation);
@@ -1418,7 +1453,7 @@ function handleContentMessage(msg: any, _: any, sendResponse: (payload: any) => 
   // re-injection guard at the top). Exactly one instance answers each
   // message, so the panel's round-trips can't be corrupted by duplicates.
   if (!dmIsActiveInstance()) return;
-  if (!canEditRoute() && !/^(GET_|EXPORT_)/.test(msg.type) && !['PING', 'INSPECT_PAGE', 'REFRESH_PAGE_CONTEXT', 'CLEAR_SITE_CHANGES', 'CLEAR_ROUTE_CHANGES', 'CLEAR_CHANGES', 'SEND_TO_AGENT', 'STOP_FEEDBACK_SESSION', 'DEACTIVATE_DESIGN_MODE', 'SET_INSPECT', 'TOGGLE_INSPECT', 'DESELECT', 'HOVER_ELEMENT', 'UNHOVER_ELEMENT', 'RECONFIGURE_TRANSPORT', 'CLOUD_RELAY_DISPATCH', 'CLOUD_STREAM_STATUS'].includes(msg.type)) {
+  if (!canEditRoute() && !/^(GET_|EXPORT_)/.test(msg.type) && !['PING', 'INSPECT_PAGE', 'REFRESH_PAGE_CONTEXT', 'CLEAR_SITE_CHANGES', 'CLEAR_ROUTE_CHANGES', 'CLEAR_CHANGES', 'SEND_TO_AGENT', 'STOP_FEEDBACK_SESSION', 'DEACTIVATE_DESIGN_MODE', 'DM_CHECK_HOVER_FOREGROUND', 'SET_INSPECT', 'TOGGLE_INSPECT', 'DESELECT', 'HOVER_ELEMENT', 'UNHOVER_ELEMENT', 'RECONFIGURE_TRANSPORT', 'CLOUD_RELAY_DISPATCH', 'CLOUD_STREAM_STATUS'].includes(msg.type)) {
     sendResponse({ ok: false, errorCode: 'route_not_ready', error: 'Route rendering is not confirmed. Wait for the page or reload it before editing.' });
     return;
   }
@@ -1426,6 +1461,10 @@ function handleContentMessage(msg: any, _: any, sendResponse: (payload: any) => 
     // Ping for checking if content script is injected
     case 'PING': sendResponse({ ok: true }); break;
 
+    case 'DM_CHECK_HOVER_FOREGROUND':
+      syncLocalHover();
+      sendResponse({ ok: true });
+      break;
     case 'GET_HOVER_TARGET': {
       sendResponse(on && isLocalTransportConnected() && msg.url === location.href && Number.isFinite(msg.invalidatedAt) ? hoverTarget.read(msg.invalidatedAt) : { status: 'inactive' });
       break;

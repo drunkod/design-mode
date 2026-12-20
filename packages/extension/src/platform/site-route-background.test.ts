@@ -211,3 +211,20 @@ test('hover reads the active top-frame tab, not the socket-holder; discards a re
   h.browse({ status: 'complete', changeDuringRead: 8 });
   assert.equal((await h.send(msg, sender)).status, 'inactive');
 });
+
+test('pending hover activation can arm only when its exact top-level Local document gains focus', async () => {
+  const h = harness();
+  const msg = { type: 'DM_CAN_ARM_LOCAL_HOVER' };
+  const sender = { id: h.sender.id, tab: { id: 7 }, frameId: 0, url: 'https://example.test/current' };
+  assert.equal(await h.send(msg, sender), false);
+  h.records['dm-mcp-mode'] = 'local';
+  h.browse({ focused: false });
+  assert.equal(await h.send(msg, sender), false);
+  h.browse({ focused: true });
+  assert.equal(await h.send(msg, sender), true);
+  assert.equal(await h.send(msg, { ...sender, frameId: 1 }), false);
+  assert.equal(await h.send(msg, { ...sender, url: sender.url + '/old' }), false);
+  h.browse({ activeTabId: 8 });
+  assert.equal(await h.send(msg, sender), false);
+  assert.equal(h.forwards.length, 0);
+});

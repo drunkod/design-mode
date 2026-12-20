@@ -529,14 +529,14 @@ browser.runtime.onConnect.addListener((port) => {
     activationTimer = setTimeout(async () => {
       if (disconnected) return;
       try {
-        // Only the foreground document targeted by a normal panel open gets
-        // hover consent. Automatic route/cloud reactivation never sets it.
+        // A normal panel open authorizes only the selected tab at binding.
+        // Leave collection disarmed until that same document is in a foreground window.
         const epoch = hoverFocusEpoch;
-        const foreground = await focusedHttpTab().catch(() => null);
+        const selected = await browser.tabs.get(tabId!).catch(() => null);
         if (disconnected) return;
-        const hoverActivationUrl = epoch === hoverFocusEpoch && foreground?.tabId === tabId
-          && foreground.url === tabUrl && captureGenerations.get(tabId!) === activationNavigation
-          ? foreground.url : undefined;
+        const hoverActivationUrl = epoch === hoverFocusEpoch && selected?.active && selected.status === 'complete'
+          && !selected.pendingUrl && selected.url === tabUrl && /^https?:\/\//.test(tabUrl || '')
+          && captureGenerations.get(tabId!) === activationNavigation ? selected.url : undefined;
         await browser.tabs.sendMessage(tabId!, { type: 'ACTIVATE_DESIGN_MODE', hoverActivationUrl }, { frameId: 0 });
         if (disconnected) return;
         const state = await browser.tabs.sendMessage(tabId!, { type: 'GET_STATE' });
@@ -682,8 +682,29 @@ function invalidateHoverFocus() {
   hoverFocusEpoch++;
   hoverFocusChangedAt = Math.max(hoverFocusChangedAt, Date.now());
 }
-browser.tabs.onActivated?.addListener(invalidateHoverFocus);
-browser.windows.onFocusChanged?.addListener(invalidateHoverFocus);
+function refreshFocusedHover() {
+  invalidateHoverFocus();
+  const epoch = hoverFocusEpoch;
+  void focusedHttpTab().then(target => {
+    if (epoch !== hoverFocusEpoch || !target || panelsForTab(target.tabId) === 0) return;
+    return browser.tabs.sendMessage(target.tabId, { type: 'DM_CHECK_HOVER_FOREGROUND' }, { frameId: 0 });
+  }).catch(() => {});
+}
+browser.tabs.onActivated?.addListener(refreshFocusedHover);
+browser.windows.onFocusChanged?.addListener(refreshFocusedHover);
+
+async function canArmFocusedHover(sender: chrome.runtime.MessageSender) {
+  if (sender.tab?.id == null || sender.frameId !== 0 || !sender.url) return false;
+  try {
+    const epoch = hoverFocusEpoch;
+    const settings = await browser.storage.local.get('dm-mcp-mode');
+    if (settings['dm-mcp-mode'] !== 'local') return false;
+    const foreground = await focusedHttpTab();
+    return epoch === hoverFocusEpoch && foreground?.tabId === sender.tab.id && foreground.url === sender.url;
+  } catch {
+    return false;
+  }
+}
 
 async function readFocusedHover(sender: chrome.runtime.MessageSender) {
   if (!sender.tab || sender.frameId !== 0) return { status: 'inactive' };
@@ -996,6 +1017,10 @@ function dispatchPanelMessage(msg: any, sender: chrome.runtime.MessageSender, se
       (commands) => sendResponse({ commands: commands.map(c => ({ name: c.name, shortcut: c.shortcut || '' })) }),
       () => sendResponse({ commands: [] }),
     );
+    return true;
+  }
+  if (msg.type === 'DM_CAN_ARM_LOCAL_HOVER') {
+    void canArmFocusedHover(sender).then(sendResponse);
     return true;
   }
   if (msg.type === 'DM_READ_HOVER_TARGET') {
