@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { PostHog } from '@posthog/mcp';
 import { z } from 'zod';
 import { instrumentLocalServer, MCP_SERVER_INSTRUCTIONS } from './analytics.js';
+import { hoverOutput } from './hover-target.js';
 import { executeLocalTool, type ToolDispatch } from './tools.js';
 
 export interface CreateMcpServerOptions {
@@ -91,6 +92,13 @@ export function createMcpServer(
     },
     async ({ selector, elementId, commentId }) => dispatch('get_screenshot', { selector, elementId, commentId })
   );
+
+  server.registerTool('get_hover_target', {
+    description: 'Local only. When the user asks what they are pointing at, read the current hovered element from the opted-in, focused page. No click or DOM change. Move the pointer to refresh. Returns structural selector and tag only.',
+    inputSchema: {},
+    outputSchema: hoverOutput,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, async () => dispatch('get_hover_target'));
 
   server.tool(
     'wait_for_handoff',

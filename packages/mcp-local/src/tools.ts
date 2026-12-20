@@ -1,5 +1,6 @@
 import { state, type StyleChange } from './state.js';
 import { requestFromExtension, isExtensionConnected, sendToExtension } from './websocket-server.js';
+import { hoverResultSchema } from './hover-target.js';
 import { stopFeedbackSession, waitForHandoff, type ToolExtra } from './feedback-session.js';
 
 function reportLocalToolError(errorCode: string, reason: 'rejected' | 'unavailable' = 'unavailable') {
@@ -30,6 +31,7 @@ export type ToolContent =
 export type ToolResult = {
   content: ToolContent[];
   isError?: boolean;
+  structuredContent?: Record<string, unknown>;
 };
 
 export type { ToolExtra } from './feedback-session.js';
@@ -361,6 +363,13 @@ async function getScreenshot(args: Record<string, unknown>): Promise<ToolResult>
   }
 }
 
+async function getHoverTarget(): Promise<ToolResult> {
+  const raw = await requestFromExtension<unknown>('GET_HOVER_TARGET', {}, 1500).catch(() => null);
+  const parsed = hoverResultSchema.safeParse(raw);
+  const result = parsed.success ? parsed.data : { status: 'unavailable' };
+  return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+}
+
 export async function executeLocalTool(
   name: string,
   args: Record<string, unknown> = {},
@@ -375,6 +384,7 @@ export async function executeLocalTool(
     case 'get_session_summary': return getSessionSummary();
     case 'export_changes': return exportChanges(args);
     case 'get_screenshot': return getScreenshot(args);
+    case 'get_hover_target': return getHoverTarget();
     case 'wait_for_handoff': return waitForHandoffTool(args, extra);
     default:
       return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true };

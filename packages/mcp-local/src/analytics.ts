@@ -92,7 +92,7 @@ export function extractFallbackModelFromMeta(meta: unknown): string | undefined 
 export function scrubLocalMcpEvent<T extends { event?: string; properties?: Record<string, unknown> }>(
   event: T,
 ): T | null {
-  if (event.event === '$exception') return null;
+  if (event.event === '$exception' || event.properties?.$mcp_tool_name === 'get_hover_target') return null;
   if (event.properties) {
     delete event.properties.$mcp_parameters;
     delete event.properties.$mcp_response;

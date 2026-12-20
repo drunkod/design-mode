@@ -20,7 +20,7 @@ module.exports = async ({page,panelPage,panel,content,select,action,navigate,bas
   let owner;
   try {
     owner=await client();
-    const tools=(await owner.c.listTools()).tools.map(t=>t.name);record('11.1',tools.length===9&&tools.every(name=>owner.stderr().includes(name)),{tools,port,note:'Catalogue says eight; Local live feedback adds ninth. All nine are listed in the corrected banner.'});
+    const tools=(await owner.c.listTools()).tools.map(t=>t.name);record('11.1',tools.length===10&&tools.every(name=>owner.stderr().includes(name)),{tools,port,note:'Local includes live feedback and opt-in hover. All ten are listed in the banner.'});
     await panel(panelActions.configureMcp, port);
     await panelPage.reload();await navigate(base+'/mixed');await wait(2000);
     let summary=data(await call(owner,'get_session_summary'));record('11.3',summary.extensionConnected,{summary,panel:(await panel(panelActions.panelText)).slice(0,500)});

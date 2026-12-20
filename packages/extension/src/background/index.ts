@@ -656,6 +656,40 @@ async function openRoute(tabId: number | null, url: unknown): Promise<OpenRouteR
   }
 }
 
+// The local socket can belong to a formerly active document. Read only the
+// current focused tab, without activating, injecting or inspecting other tabs.
+async function focusedHttpTab() {
+  const win = await browser.windows.getLastFocused();
+  if (!win.focused || win.id == null) return null;
+  const [tab] = await browser.tabs.query({ active: true, windowId: win.id });
+  if (tab?.id == null || tab.status !== 'complete' || !tab.url || !/^https?:\/\//.test(tab.url) || tab.pendingUrl) return null;
+  return { tabId: tab.id, windowId: win.id, url: tab.url };
+}
+
+let hoverFocusEpoch = 0;
+browser.tabs.onActivated?.addListener(() => { hoverFocusEpoch++; });
+browser.windows.onFocusChanged?.addListener(() => { hoverFocusEpoch++; });
+
+async function readFocusedHover(sender: chrome.runtime.MessageSender) {
+  if (!sender.tab || sender.frameId !== 0) return { status: 'inactive' };
+  try {
+    const settings = await browser.storage.local.get('dm-mcp-mode');
+    if (settings['dm-mcp-mode'] !== 'local') return { status: 'inactive' };
+    const epoch = hoverFocusEpoch;
+    const target = await focusedHttpTab();
+    if (!target) return { status: 'inactive' };
+    const response = await browser.tabs.sendMessage(target.tabId, { type: 'GET_HOVER_TARGET', url: target.url }, { frameId: 0 });
+    const still = await focusedHttpTab();
+    const currentMode = await browser.storage.local.get('dm-mcp-mode');
+    if (epoch !== hoverFocusEpoch || currentMode['dm-mcp-mode'] !== 'local' || !still || still.tabId !== target.tabId || still.windowId !== target.windowId || still.url !== target.url) {
+      return { status: 'inactive' };
+    }
+    return response ?? { status: 'unavailable' };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
 // Message handling — relay between content script and side panel
 function dispatchPanelMessage(msg: any, sender: chrome.runtime.MessageSender, sendResponse: (value?: any) => void): boolean {
   if (!msg || typeof msg.type !== 'string' || sender.id !== browser.runtime.id) {
@@ -945,6 +979,24 @@ function dispatchPanelMessage(msg: any, sender: chrome.runtime.MessageSender, se
       (commands) => sendResponse({ commands: commands.map(c => ({ name: c.name, shortcut: c.shortcut || '' })) }),
       () => sendResponse({ commands: [] }),
     );
+    return true;
+  }
+  if (msg.type === 'DM_READ_HOVER_TARGET') {
+    void readFocusedHover(sender).then(sendResponse);
+    return true;
+  }
+  if (msg.type === 'SP_SET_HOVER_SHARING') {
+    const targetTab = currentTargetTab ?? pinnedTabId;
+    void (async () => {
+      if (targetTab == null) return sendResponse({ enabled: false });
+      if (msg.on === true) {
+        const settings = await browser.storage.local.get('dm-mcp-mode');
+        const active = await focusedHttpTab();
+        if (settings['dm-mcp-mode'] !== 'local' || active?.tabId !== targetTab) return sendResponse({ enabled: false });
+      }
+      const result = await browser.tabs.sendMessage(targetTab, { type: 'SET_HOVER_SHARING', on: msg.on === true }, { frameId: 0 });
+      sendResponse(result);
+    })().catch(() => sendResponse({ enabled: false }));
     return true;
   }
   if (msg.type === 'SP_SET_INSPECT') {

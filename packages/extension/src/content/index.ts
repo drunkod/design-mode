@@ -6,6 +6,7 @@
 // ============================================================
 
 import '../platform/polyfill';
+import { createHoverTarget } from './hover-target';
 import { IS_SAFARI } from '../platform/target';
 import { rebaseHiddenEffectValue } from './hidden-effects';
 import { whenUserStylesPainted, withTemporaryUserStyles } from './user-styles';
@@ -255,6 +256,8 @@ hoverMql.addEventListener('change', () => {
   try { browser.runtime.sendMessage({ type: 'HOVER_CAPABILITY_UPDATE', hoverAvailable: isHoverAvailable() }); } catch {}
 });
 
+const hoverTarget = createHoverTarget(window, document);
+
 function getFullState() {
   return {
     enabled: on,
@@ -262,6 +265,7 @@ function getFullState() {
     agentConnected: isAgentConnected(),
     inspecting: isInspectActive(),
     hoverAvailable: isHoverAvailable(),
+    hoverSharing: hoverTarget.enabled(),
     frozen: isFrozen(),
     multiSelect: isMultiSelectActive(),
     multiSelectIds: getMultiSelectIds(),
@@ -655,6 +659,7 @@ function ensureActiveRoute(): Promise<void> {
   if (routeIdentity(location.href).url === getActiveRouteUrl()) return routeTransition;
   const outgoing = new WeakSet<Element>(document.querySelectorAll('*'));
   if (!switchActiveRoute()) return routeTransition;
+  hoverTarget.disable();
   routeDomReady = false;
   disableInspect();
   disableMultiSelect();
@@ -950,6 +955,7 @@ async function openConfiguredTransport(isCurrent = () => on && dmIsActiveInstanc
       connectToServer({ mode: 'local', port });
       return;
     }
+    hoverTarget.disable();
     const cloudToken = conf['dm-mcp-cloud-token'];
     const cloudUrl = conf['dm-mcp-cloud-url'] || (mode === 'cloud' ? 'https://mcp.designmode.app' : '');
     // No token yet (user picked Cloud mode but hasn't registered) — leave
@@ -997,6 +1003,7 @@ function enable() {
 }
 
 function disable() {
+  hoverTarget.disable();
   if (!on) return;
   on = false;
   activationGeneration++;
@@ -1391,13 +1398,22 @@ function handleContentMessage(msg: any, _: any, sendResponse: (payload: any) => 
   // re-injection guard at the top). Exactly one instance answers each
   // message, so the panel's round-trips can't be corrupted by duplicates.
   if (!dmIsActiveInstance()) return;
-  if (!canEditRoute() && !/^(GET_|EXPORT_)/.test(msg.type) && !['PING', 'INSPECT_PAGE', 'REFRESH_PAGE_CONTEXT', 'CLEAR_SITE_CHANGES', 'CLEAR_ROUTE_CHANGES', 'CLEAR_CHANGES', 'SEND_TO_AGENT', 'STOP_FEEDBACK_SESSION', 'DEACTIVATE_DESIGN_MODE', 'SET_INSPECT', 'TOGGLE_INSPECT', 'DESELECT', 'HOVER_ELEMENT', 'UNHOVER_ELEMENT', 'RECONFIGURE_TRANSPORT', 'CLOUD_RELAY_DISPATCH', 'CLOUD_STREAM_STATUS'].includes(msg.type)) {
+  if (!canEditRoute() && !/^(GET_|EXPORT_)/.test(msg.type) && !['PING', 'INSPECT_PAGE', 'REFRESH_PAGE_CONTEXT', 'CLEAR_SITE_CHANGES', 'CLEAR_ROUTE_CHANGES', 'CLEAR_CHANGES', 'SEND_TO_AGENT', 'STOP_FEEDBACK_SESSION', 'DEACTIVATE_DESIGN_MODE', 'SET_INSPECT', 'SET_HOVER_SHARING', 'TOGGLE_INSPECT', 'DESELECT', 'HOVER_ELEMENT', 'UNHOVER_ELEMENT', 'RECONFIGURE_TRANSPORT', 'CLOUD_RELAY_DISPATCH', 'CLOUD_STREAM_STATUS'].includes(msg.type)) {
     sendResponse({ ok: false, errorCode: 'route_not_ready', error: 'Route rendering is not confirmed. Wait for the page or reload it before editing.' });
     return;
   }
   switch (msg.type) {
     // Ping for checking if content script is injected
     case 'PING': sendResponse({ ok: true }); break;
+
+    case 'GET_HOVER_TARGET': {
+      sendResponse(on && msg.url === location.href ? hoverTarget.read() : { status: 'inactive' });
+      break;
+    }
+    case 'SET_HOVER_SHARING': {
+      sendResponse({ enabled: hoverTarget.setEnabled(on && msg.on === true) });
+      break;
+    }
 
     case 'CLOUD_RELAY_DISPATCH': {
       receiveCloudRelayMessage(msg.msg);

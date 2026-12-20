@@ -320,6 +320,7 @@ let pageSealed = false;
 let inspectWrapperOptedIn = false;
 let enabled = false;
 let inspecting = true;
+let hoverSharing = false;
 // Hover capability of the inspected tab. Chrome's device toolbar / Firefox RDM
 // emulate touch → `(hover: none)` → our mouseover-driven hover stops firing.
 // The content script reports this; while it's false we show a browser-aware
@@ -919,7 +920,7 @@ function resetInspectorTarget() {
   document.querySelector('[data-dm-preset-dialog]')?.remove();
   sendingFeedback = false;
   info = null; hoverInfo = null; myTabId = null; pinnedDomain = '';
-  enabled = false; inspecting = false; mcpState = 'offline';
+  enabled = false; inspecting = false; hoverSharing = false; mcpState = 'offline';
   domTree = []; styleChanges = []; textChanges = []; domChanges = []; comments = [];
   tokenChanges = []; componentContexts = {}; feedbackSession = null;
   designTokens = []; pageFonts = []; designSystem = null; designSystemInflight = false;
@@ -1134,6 +1135,7 @@ port.onMessage.addListener((msg) => {
     pageNavigating = false;
     pageUnavailable = !!msg.pageUnavailable;
     enabled = msg.enabled ?? false; inspecting = msg.inspecting ?? true;
+    hoverSharing = msg.hoverSharing === true;
     changesRequest++;
     if (typeof msg.tabId === 'number' && msg.tabId !== myTabId) { activeRouteKey = ''; resetChangesRoute(msg.pinnedUrl || ''); }
     if (typeof msg.tabId === 'number') {
@@ -1271,7 +1273,7 @@ async function refreshFeedbackSession(operation = beginInspectorOperation()) {
   feedbackSession = res?.supported ? parseFeedbackSession(res.session) : null;
 }
 async function refreshState(operation = beginInspectorOperation()) {
-  operation.assertCurrent(); const res = await operation.wait(send({ type: 'SP_GET_STATE' }, operation)); enabled = res.enabled ?? enabled; inspecting = res.inspecting ?? inspecting; if (typeof res.hoverAvailable === 'boolean') applyHoverAvailable(res.hoverAvailable); undoCount = res.undoCount ?? undoCount; redoCount = res.redoCount ?? redoCount; render(); }
+  operation.assertCurrent(); const res = await operation.wait(send({ type: 'SP_GET_STATE' }, operation)); enabled = res.enabled ?? enabled; inspecting = res.inspecting ?? inspecting; hoverSharing = res.hoverSharing === true; if (typeof res.hoverAvailable === 'boolean') applyHoverAvailable(res.hoverAvailable); undoCount = res.undoCount ?? undoCount; redoCount = res.redoCount ?? redoCount; render(); }
 async function refreshChanges(operation = beginInspectorOperation()) {
   operation.assertCurrent();
   const generation = pageGeneration;
@@ -3061,6 +3063,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     enabled = msg.enabled ?? enabled;
     if (!enabled) computedLayoutOverlayOn = false;
     inspecting = msg.inspecting ?? inspecting;
+    if (typeof msg.hoverSharing === 'boolean') hoverSharing = msg.hoverSharing;
     if (typeof msg.hoverAvailable === 'boolean') applyHoverAvailable(msg.hoverAvailable);
     undoCount = msg.undoCount ?? undoCount;
     redoCount = msg.redoCount ?? redoCount;
@@ -10570,7 +10573,10 @@ function renderMcpServerCard(sS: string, sT: string, lS: string, activeBtn: stri
     // and Chrome would reject value="https://…" as non-numeric.
     body = '<div style="display:flex;justify-content:space-between;align-items:center;"><span style="' + lS + '">WebSocket Port</span><input id="dm-mcp-ws-port" type="number" class="dm-input" data-dm-setting="wsPort" value="' + escapeAttr(String(mcpPort)) + '" style="width:80px;text-align:right;"/></div>' +
       '<div style="display:flex;justify-content:space-between;align-items:center;"><span style="' + lS + '">Auto-connect</span><input id="dm-mcp-auto-connect" type="checkbox" data-dm-setting="autoConnect"' + (mcpAutoConnect ? ' checked' : '') + ' style="accent-color:var(--dm-accent);"/></div>' +
-      '<div style="font-size:9px;color:var(--dm-text-dimmer);margin-top:4px;line-height:1.4;">Port and auto-connect are stored locally. Run <code style="font-family:SF Mono,monospace;">npx -y @designmode-app/mcp-local</code> (or let your MCP client launch it) to bring up the bridge.</div>';
+      '<div style="font-size:9px;color:var(--dm-text-dimmer);margin-top:4px;line-height:1.4;">Port and auto-connect are stored locally. Run <code style="font-family:SF Mono,monospace;">npx -y @designmode-app/mcp-local</code> (or let your MCP client launch it) to bring up the bridge.</div>' +
+      '<button data-dm-action="toggle-hover-sharing" aria-pressed="' + hoverSharing + '" style="' + (hoverSharing ? activeBtn : inactiveBtn) + '">' +
+      (hoverSharing ? 'Stop sharing hovered element' : 'Share hovered element on this page') + '</button>' +
+      '<div style="font-size:9px;color:var(--dm-text-dimmer);">Local MCP only. Shares a structural element selector when asked, not text, inputs or pointer history. Resets on navigation.</div>';
   } else {
     // Cloud + self-hosted share the same UI; only the URL field is
     // editable in self-hosted mode.
@@ -11540,6 +11546,14 @@ function setupDelegation() {
         case 'copy-svg-markup': runInspectorAction(copySvgMarkup(operation)); break;
         case 'undo': runInspectorAction(undoAction(operation)); break;
         case 'redo': runInspectorAction(redoAction(operation)); break;
+        case 'toggle-hover-sharing': {
+          if (mcpMode !== 'local' || pageUnavailable || pageNavigating) break;
+          void runInspectorAction(send({ type: 'SP_SET_HOVER_SHARING', on: !hoverSharing }, operation).then(res => {
+            hoverSharing = res?.enabled === true;
+            render();
+          }));
+          break;
+        }
         case 'connect-mcp': runInspectorAction(send({ type: 'SP_RECONFIGURE_TRANSPORT' }, operation)); break;
         case 'refresh-mcp': {
           const before = mcpState;

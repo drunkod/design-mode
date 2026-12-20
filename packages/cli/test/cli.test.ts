@@ -57,7 +57,7 @@ test('offline help, discovery and canonical schema', async () => {
   const list = await cli(['tools'], port);
   assert.equal(list.code, 0);
   assert.equal(list.stderr, '');
-  assert.equal(list.json().tools.length, 9);
+  assert.equal(list.json().tools.length, 10);
   const schema = await cli(['schema', 'apply_changes'], port);
   assert.equal(schema.code, 0);
   assert.deepEqual(schema.json().tool, list.json().tools.find((t: { name: string }) => t.name === 'apply_changes'));
@@ -178,7 +178,7 @@ Module._resolveFilename = function(request, ...args) {
       NODE_OPTIONS: `--require=${guard}`,
     });
     assert.equal(result.code, 0, result.stderr);
-    assert.equal(result.json().tools.length, 9);
+    assert.equal(result.json().tools.length, 10);
     const port = await freePort();
     const owner = await claimOrAttach(port);
     try {

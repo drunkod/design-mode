@@ -1928,7 +1928,21 @@ async function connectLocal(port: number) {
       };
       socket.onmessage = (event) => {
         if (ws !== socket) return;
-        try { dispatchIncoming(JSON.parse(event.data)); } catch {}
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'GET_HOVER_TARGET' && typeof msg.requestId === 'string') {
+            const reply = (payload: unknown) => {
+              if (ws === socket && transportMode === 'local' && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({ type: 'RELAY_RESPONSE', responseTo: msg.requestId, payload }));
+              }
+            };
+            void browser.runtime.sendMessage({ type: 'DM_READ_HOVER_TARGET' }).then(
+              reply, () => reply({ status: 'unavailable' }),
+            );
+            return;
+          }
+          dispatchIncoming(msg);
+        } catch {}
       };
   } catch {
     if (generation === localConnectionGeneration) { ws = null; armLocalReconnect(port); }

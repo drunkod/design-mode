@@ -127,6 +127,7 @@ async function boot() {
     log(`  ${dim('\u2022')} get_session_summary ${dim('\u2014 Status, sessions, counts')}`);
     log(`  ${dim('\u2022')} export_changes      ${dim('\u2014 Emit as css | tailwind | scss | jsx | markdown | prompt')}`);
     log(`  ${dim('\u2022')} get_screenshot      ${dim('\u2014 PNG of the page or a specific element (unique path)')}`);
+    log(`  ${dim('\u2022')} get_hover_target  ${dim('\u2014 Current hovered element on an opted-in page')}`);
     log('');
     log(`==================================================`);
     log(`Watching for incoming agent requests...`);

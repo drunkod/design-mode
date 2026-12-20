@@ -28,6 +28,9 @@ function harness() {
     set: async (items: Record<string, unknown>) => { Object.assign(records, structuredClone(items)); },
     remove: async (keys: string | string[]) => { for (const key of [keys].flat()) delete records[key]; },
   };
+  let activeTabId = 7, focused = true, status = 'complete';
+  let onActivate: () => void = () => {};
+  let changeDuringRead: number | undefined;
   const browser = {
     permissions: { onRemoved: event, onAdded: event },
     runtime: { getManifest: () => ({}), id: 'test-extension', getURL: (path: string) => `chrome-extension://test-extension/${path}`,
@@ -35,13 +38,18 @@ function harness() {
       onMessage: { addListener: (fn: typeof listener) => { listener = fn; } } },
     storage: { onChanged: event, local: storage, session: storage },
     action: { onClicked: event }, commands: { onCommand: event },
-    windows: { onRemoved: event, onBoundsChanged: event },
+    windows: { onRemoved: event, onBoundsChanged: event, getLastFocused: async () => ({ id: 2, focused }) },
     tabs: {
-      onRemoved: event, onUpdated: event,
+      onRemoved: event, onUpdated: event, onActivated: { addListener: (fn: () => void) => { onActivate = fn; } },
+      query: async () => [{ id: activeTabId, status, ...tabs.get(activeTabId) }],
       get: async (id: number) => { if (!tabs.has(id)) throw new Error('Missing tab'); return tabs.get(id); },
       update: async (tabId: number, options: { url: string }) => { updates.push({ tabId, ...options }); },
       sendMessage: async (tabId: number, message: any) => {
         forwards.push({ tabId, message });
+        if (message.type === 'GET_HOVER_TARGET') {
+          if (changeDuringRead !== undefined) { activeTabId = changeDuringRead; onActivate(); }
+          return { status: 'hovered', tag: 'button', selector: ':root > :nth-child(2)', ageMs: 1 };
+        }
         return { routeGroups: [{ routeKey: 'https://example.test/a', url: 'https://example.test/a' }] };
       },
     },
@@ -73,7 +81,12 @@ function harness() {
     assert.equal(listener(message, source, respond), keepsChannelOpen);
     return response;
   };
-  return { send, tabs, updates, forwards, sender, records };
+  return { send, tabs, updates, forwards, sender, records, browse(v: { activeTabId?: number; focused?: boolean; status?: string; changeDuringRead?: number }) {
+    if (v.activeTabId !== undefined) { activeTabId = v.activeTabId; onActivate(); }
+    if (v.focused !== undefined) focused = v.focused;
+    if (v.status !== undefined) status = v.status;
+    changeDuringRead = v.changeDuringRead;
+  } };
 }
 
 test('session persistence handler authenticates content senders and acknowledges the real background writer', async () => {
@@ -174,4 +187,22 @@ test('background cloud relay handlers authenticate content script senders and re
   assert.equal(applyStyleRes.routeGroups[0].routeKey, 'https://example.test/a');
   assert.equal(h.forwards.at(-1)?.message.elementId, '42');
   assert.equal(h.forwards.at(-1)?.message.selector, '.hero-title');
+});
+
+test('hover reads the active top-frame tab, not the socket-holder; discards a result across focus or loading changes', async () => {
+  const h = harness();
+  const sender = { id: h.sender.id, tab: { id: 8 }, frameId: 0 };
+  const msg = { type: 'DM_READ_HOVER_TARGET' };
+  assert.equal((await h.send(msg, sender)).status, 'inactive');
+  h.records['dm-mcp-mode'] = 'local';
+  assert.equal((await h.send(msg, { ...sender, frameId: 2 })).status, 'inactive');
+  assert.equal((await h.send(msg, sender)).status, 'hovered');
+  assert.equal(h.forwards.at(-1)?.tabId, 7);
+  assert.equal(h.forwards.at(-1)?.message.url, 'https://example.test/current');
+  h.browse({ focused: false });
+  assert.equal((await h.send(msg, sender)).status, 'inactive');
+  h.browse({ focused: true, status: 'loading' });
+  assert.equal((await h.send(msg, sender)).status, 'inactive');
+  h.browse({ status: 'complete', changeDuringRead: 8 });
+  assert.equal((await h.send(msg, sender)).status, 'inactive');
 });

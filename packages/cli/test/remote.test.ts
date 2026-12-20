@@ -142,7 +142,7 @@ test('offline help, credentials, explicit mode and protected profile configurati
     await writeFile(config, JSON.stringify({ mode: 'self-hosted', selfHosted: { endpoint: f.url, token }, cloud: { token } }), { mode: 0o600 });
     assert.equal((await f.cli(['status'], { DM_CONFIG: config })).json().mode, 'self-hosted');
     assert.equal((await f.cli(['--mode', 'cloud', 'status'], { DM_CONFIG: config, DM_MODE: 'local' })).json().mode, 'cloud');
-    assert.equal((await f.cli(['tools'], { DM_CONFIG: config, DM_MODE: 'local' })).json().tools.length, 9);
+    assert.equal((await f.cli(['tools'], { DM_CONFIG: config, DM_MODE: 'local' })).json().tools.length, 10);
     await chmod(config, 0o644);
     assert.equal((await f.cli(['status'], { DM_CONFIG: config })).json().error.code, 'INVALID_CONFIG');
     await chmod(config, 0o600);
