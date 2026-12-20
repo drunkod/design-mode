@@ -523,12 +523,21 @@ browser.runtime.onConnect.addListener((port) => {
       return;
     }
     if (disconnected) return;
+    const activationNavigation = captureGenerations.get(tabId);
     try { await injectContentScript(tabId); } catch {}
     if (disconnected) return;
     activationTimer = setTimeout(async () => {
       if (disconnected) return;
       try {
-        await browser.tabs.sendMessage(tabId!, { type: 'ACTIVATE_DESIGN_MODE' });
+        // Only the foreground document targeted by a normal panel open gets
+        // hover consent. Automatic route/cloud reactivation never sets it.
+        const epoch = hoverFocusEpoch;
+        const foreground = await focusedHttpTab().catch(() => null);
+        if (disconnected) return;
+        const hoverActivationUrl = epoch === hoverFocusEpoch && foreground?.tabId === tabId
+          && foreground.url === tabUrl && captureGenerations.get(tabId!) === activationNavigation
+          ? foreground.url : undefined;
+        await browser.tabs.sendMessage(tabId!, { type: 'ACTIVATE_DESIGN_MODE', hoverActivationUrl }, { frameId: 0 });
         if (disconnected) return;
         const state = await browser.tabs.sendMessage(tabId!, { type: 'GET_STATE' });
         if (disconnected) return;
@@ -991,20 +1000,6 @@ function dispatchPanelMessage(msg: any, sender: chrome.runtime.MessageSender, se
   }
   if (msg.type === 'DM_READ_HOVER_TARGET') {
     void readFocusedHover(sender).then(sendResponse);
-    return true;
-  }
-  if (msg.type === 'SP_SET_HOVER_SHARING') {
-    const targetTab = currentTargetTab ?? pinnedTabId;
-    void (async () => {
-      if (targetTab == null) return sendResponse({ enabled: false });
-      if (msg.on === true) {
-        const settings = await browser.storage.local.get('dm-mcp-mode');
-        const active = await focusedHttpTab();
-        if (settings['dm-mcp-mode'] !== 'local' || active?.tabId !== targetTab) return sendResponse({ enabled: false });
-      }
-      const result = await browser.tabs.sendMessage(targetTab, { type: 'SET_HOVER_SHARING', on: msg.on === true }, { frameId: 0 });
-      sendResponse(result);
-    })().catch(() => sendResponse({ enabled: false }));
     return true;
   }
   if (msg.type === 'SP_SET_INSPECT') {

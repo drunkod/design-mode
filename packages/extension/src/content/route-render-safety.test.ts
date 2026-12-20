@@ -29,7 +29,7 @@ function harness() {
   let editable = () => true;
   const context: any = {
     structuredClone,
-    hoverTarget: { disable() {} },
+    resetHoverActivation() {},
     setRouteEditGuard: (guard: () => boolean) => { editable = guard; },
     canEditRoute: () => editable(),
     disableInspect() {}, enableInspect() {}, disableMultiSelect() {}, disableShortcuts() {}, enableShortcuts() {}, teardownMeasureGuides() {}, resetMeasureTeardown() {}, cancelRegionDraw() {}, getFullState: () => ({}),

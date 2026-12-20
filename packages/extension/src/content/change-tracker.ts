@@ -1877,10 +1877,17 @@ function clearLocalReconnect() {
   localReconnectTimer = null;
 }
 
+let localConnectionObserver: (() => void) | null = null;
+export function setLocalConnectionObserver(observer: () => void) { localConnectionObserver = observer; }
+export function isLocalTransportConnected() {
+  return transportMode === 'local' && ws?.readyState === WebSocket.OPEN;
+}
+
 function dropLocalSocket() {
   const socket = ws;
   ws = null;
   if (!socket) return;
+  localConnectionObserver?.();
   try { socket.close(); } catch {}
 }
 
@@ -1909,6 +1916,7 @@ async function connectLocal(port: number) {
       socket.onopen = () => {
         if (ws !== socket || transportMode !== 'local') return;
         localReconnectAttempt = 0;
+        localConnectionObserver?.();
         setAgentConnected(false);
         console.debug('[Design Mode] Connected to companion server');
         // Back-fill everything recorded before the server came up (it is
@@ -1919,6 +1927,7 @@ async function connectLocal(port: number) {
       socket.onclose = () => {
         if (ws !== socket) return;
         ws = null;
+        localConnectionObserver?.();
         setAgentConnected(false);
         armLocalReconnect(port);
       };

@@ -27,7 +27,7 @@ import { showHover, hideHover, showSelect, hideSelect, destroyOverlays, resetOve
 import { enableInspect, disableInspect, isInspectActive, getSelectedElementId, hasExplicitSelection, setSelectedElementId, buildElementInfo, getComputedStylesBlock } from './inspector';
 import type { ElementInfo } from './inspector';
 import { initCustomCursor, applyBaseCursor, clearBaseCursor } from './custom-cursor';
-import { getStyleChanges, getTextChanges, getDomChanges, clearAllChanges, applyStyleChange, applyWithCompanions, computeCompanions, applyTextChange, applyHtmlChange, applyAttributeChange, removeStyleChange, removeDomChange, removeTextChange, recordDomChange, connectToServer, disconnectFromServer, isConnected, isAgentConnected, getChangeReport, reorderChange, getAllChanges, replaySession, setOverridesEnabled, applyChangesPayload, setUnhandledMessageHandler, sendRelayResponse, setChangesStatus, syncCommentChange, syncCommentDeleted, stageAgentHandoff, getFeedbackSessionView, isLiveFeedbackSupported, stopFeedbackSessionFromUi, receiveCloudRelayMessage, applyCloudStreamStatus } from './change-tracker';
+import { getStyleChanges, getTextChanges, getDomChanges, clearAllChanges, applyStyleChange, applyWithCompanions, computeCompanions, applyTextChange, applyHtmlChange, applyAttributeChange, removeStyleChange, removeDomChange, removeTextChange, recordDomChange, connectToServer, disconnectFromServer, isConnected, isAgentConnected, getChangeReport, reorderChange, getAllChanges, replaySession, setOverridesEnabled, applyChangesPayload, setUnhandledMessageHandler, setLocalConnectionObserver, isLocalTransportConnected, sendRelayResponse, setChangesStatus, syncCommentChange, syncCommentDeleted, stageAgentHandoff, getFeedbackSessionView, isLiveFeedbackSupported, stopFeedbackSessionFromUi, receiveCloudRelayMessage, applyCloudStreamStatus } from './change-tracker';
 import { isSafeRichTextHref } from '../rich-text-preservation';
 import { copyElement, pasteElement, duplicateElement, moveElement } from './html-editor';
 import { shouldSuppressShortcut } from './shortcut-binding';
@@ -257,6 +257,26 @@ hoverMql.addEventListener('change', () => {
 });
 
 const hoverTarget = createHoverTarget(window, document);
+let hoverActivationUrl: string | null = null;
+function resetHoverActivation() {
+  hoverActivationUrl = null;
+  hoverTarget.disable();
+}
+
+function syncLocalHover() {
+  if (hoverActivationUrl !== location.href) resetHoverActivation();
+  const arm = on && dmIsActiveInstance() && hoverActivationUrl !== null && isLocalTransportConnected();
+  if (arm !== hoverTarget.enabled()) hoverTarget.setEnabled(arm);
+  notifyPanel('STATE_UPDATE', getFullState());
+}
+setLocalConnectionObserver(syncLocalHover);
+// A same-document back/forward navigation must not resurrect activation.
+window.addEventListener('pagehide', resetHoverActivation);
+window.addEventListener('popstate', resetHoverActivation);
+window.addEventListener('hashchange', resetHoverActivation);
+(window as Window & { navigation?: EventTarget }).navigation?.addEventListener('currententrychange', () => {
+  if (hoverActivationUrl !== location.href) resetHoverActivation();
+});
 
 function getFullState() {
   return {
@@ -265,7 +285,7 @@ function getFullState() {
     agentConnected: isAgentConnected(),
     inspecting: isInspectActive(),
     hoverAvailable: isHoverAvailable(),
-    hoverSharing: hoverTarget.enabled(),
+    hoverArmed: hoverTarget.enabled(),
     frozen: isFrozen(),
     multiSelect: isMultiSelectActive(),
     multiSelectIds: getMultiSelectIds(),
@@ -659,7 +679,7 @@ function ensureActiveRoute(): Promise<void> {
   if (routeIdentity(location.href).url === getActiveRouteUrl()) return routeTransition;
   const outgoing = new WeakSet<Element>(document.querySelectorAll('*'));
   if (!switchActiveRoute()) return routeTransition;
-  hoverTarget.disable();
+  resetHoverActivation();
   routeDomReady = false;
   disableInspect();
   disableMultiSelect();
@@ -1003,7 +1023,7 @@ function enable() {
 }
 
 function disable() {
-  hoverTarget.disable();
+  resetHoverActivation();
   if (!on) return;
   on = false;
   activationGeneration++;
@@ -1398,7 +1418,7 @@ function handleContentMessage(msg: any, _: any, sendResponse: (payload: any) => 
   // re-injection guard at the top). Exactly one instance answers each
   // message, so the panel's round-trips can't be corrupted by duplicates.
   if (!dmIsActiveInstance()) return;
-  if (!canEditRoute() && !/^(GET_|EXPORT_)/.test(msg.type) && !['PING', 'INSPECT_PAGE', 'REFRESH_PAGE_CONTEXT', 'CLEAR_SITE_CHANGES', 'CLEAR_ROUTE_CHANGES', 'CLEAR_CHANGES', 'SEND_TO_AGENT', 'STOP_FEEDBACK_SESSION', 'DEACTIVATE_DESIGN_MODE', 'SET_INSPECT', 'SET_HOVER_SHARING', 'TOGGLE_INSPECT', 'DESELECT', 'HOVER_ELEMENT', 'UNHOVER_ELEMENT', 'RECONFIGURE_TRANSPORT', 'CLOUD_RELAY_DISPATCH', 'CLOUD_STREAM_STATUS'].includes(msg.type)) {
+  if (!canEditRoute() && !/^(GET_|EXPORT_)/.test(msg.type) && !['PING', 'INSPECT_PAGE', 'REFRESH_PAGE_CONTEXT', 'CLEAR_SITE_CHANGES', 'CLEAR_ROUTE_CHANGES', 'CLEAR_CHANGES', 'SEND_TO_AGENT', 'STOP_FEEDBACK_SESSION', 'DEACTIVATE_DESIGN_MODE', 'SET_INSPECT', 'TOGGLE_INSPECT', 'DESELECT', 'HOVER_ELEMENT', 'UNHOVER_ELEMENT', 'RECONFIGURE_TRANSPORT', 'CLOUD_RELAY_DISPATCH', 'CLOUD_STREAM_STATUS'].includes(msg.type)) {
     sendResponse({ ok: false, errorCode: 'route_not_ready', error: 'Route rendering is not confirmed. Wait for the page or reload it before editing.' });
     return;
   }
@@ -1407,14 +1427,9 @@ function handleContentMessage(msg: any, _: any, sendResponse: (payload: any) => 
     case 'PING': sendResponse({ ok: true }); break;
 
     case 'GET_HOVER_TARGET': {
-      sendResponse(on && msg.url === location.href && Number.isFinite(msg.invalidatedAt) ? hoverTarget.read(msg.invalidatedAt) : { status: 'inactive' });
+      sendResponse(on && isLocalTransportConnected() && msg.url === location.href && Number.isFinite(msg.invalidatedAt) ? hoverTarget.read(msg.invalidatedAt) : { status: 'inactive' });
       break;
     }
-    case 'SET_HOVER_SHARING': {
-      sendResponse({ enabled: hoverTarget.setEnabled(on && msg.on === true) });
-      break;
-    }
-
     case 'CLOUD_RELAY_DISPATCH': {
       receiveCloudRelayMessage(msg.msg);
       sendResponse({ ok: true });
@@ -1426,7 +1441,12 @@ function handleContentMessage(msg: any, _: any, sendResponse: (payload: any) => 
       break;
     }
 
-    case 'ACTIVATE_DESIGN_MODE': enable(); sendResponse(getFullState()); break;
+    case 'ACTIVATE_DESIGN_MODE':
+      if (msg.hoverActivationUrl === location.href) hoverActivationUrl = location.href;
+      enable();
+      if (hoverActivationUrl !== null && isLocalTransportConnected()) syncLocalHover();
+      sendResponse(getFullState());
+      break;
     case 'DEACTIVATE_DESIGN_MODE': disable(); sendResponse(getFullState()); break;
     case 'TOGGLE_DESIGN_MODE': if (on) disable(); else enable(); sendResponse(getFullState()); break;
 
